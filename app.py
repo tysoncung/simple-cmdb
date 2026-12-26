@@ -393,11 +393,23 @@ def discover_local():
         conn = get_db()
         c = conn.cursor()
 
-        # Insert or update server
+        # Upsert server by hostname without deleting/recreating the row
+        # (issue #4): INSERT OR REPLACE triggers ON DELETE CASCADE on services
+        # and discovery_history and resets non-discovered server metadata.
         c.execute('''
-            INSERT OR REPLACE INTO servers
+            INSERT INTO servers
             (hostname, ip_address, os_type, os_version, cpu_cores, memory_gb, disk_gb, last_seen, status)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
+            ON CONFLICT(hostname) DO UPDATE SET
+                ip_address = excluded.ip_address,
+                os_type = excluded.os_type,
+                os_version = excluded.os_version,
+                cpu_cores = excluded.cpu_cores,
+                memory_gb = excluded.memory_gb,
+                disk_gb = excluded.disk_gb,
+                last_seen = excluded.last_seen,
+                status = excluded.status,
+                updated_at = CURRENT_TIMESTAMP
         ''', (
             hostname, ip_address, system_info['os_type'],
             system_info['os_version'][:50] if system_info['os_version'] else 'Unknown',
@@ -405,7 +417,7 @@ def discover_local():
             system_info['disk_gb'], datetime.now()
         ))
 
-        server_id = c.lastrowid if c.lastrowid else c.execute(
+        server_id = c.execute(
             'SELECT id FROM servers WHERE hostname = ?', (hostname,)
         ).fetchone()[0]
 
